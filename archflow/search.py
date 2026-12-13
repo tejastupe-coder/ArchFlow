@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from dataclasses import replace
 import os
 import shlex
 import shutil
@@ -248,7 +249,13 @@ def quick_results(query: str, config: dict) -> list[Result]:
 def search(query: str, config: dict) -> list[Result]:
     query = query.strip()
     results = quick_results(query, config)
-    results.extend(app_results(query))
+    apps = app_results(query)
+    if config["general"].get("show_categories", True):
+        apps = [
+            replace(item, subtitle=f"{item.subtitle} · {item.search_text}" if item.search_text else item.subtitle)
+            for item in apps
+        ]
+    results.extend(apps)
     if not results and query:
         value = calculate(query)
         if value is not None:
