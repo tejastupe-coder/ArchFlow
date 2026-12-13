@@ -22,7 +22,7 @@ ArchFlow opens a compact GTK 4 / libadwaita palette. Search installed applicatio
 Install the system dependencies:
 
 ```bash
-sudo pacman -S --needed gtk4 libadwaita python python-gobject python-xdg xdg-utils
+sudo pacman -S --needed gtk4 libadwaita python python-gobject python-pyxdg xdg-utils
 ```
 
 Clone the project and build the package:
