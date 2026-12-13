@@ -9,7 +9,7 @@ license=('MIT')
 depends=('gtk4' 'libadwaita' 'python' 'python-gobject' 'python-pyxdg' 'xdg-utils')
 makedepends=('git' 'python-build' 'python-installer' 'python-setuptools')
 optdepends=('wl-clipboard: copy calculator results directly on Wayland')
-_commit='7ca740b15d959a4b8200d96132650e884313fcc4'
+_commit='d02864c7a99a731ef2f78fbd5dea47da1637c186'
 source=("$pkgname::git+https://github.com/tejastupe-coder/ArchFlow.git#commit=$_commit")
 sha256sums=('SKIP')
 
