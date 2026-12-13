@@ -1,85 +1,90 @@
 # ArchFlow
 
-A lightweight, keyboard-first application launcher and productivity palette for Arch Linux and other Linux distributions running Wayland or X11.
+**A lightweight, keyboard-first application launcher for Arch Linux and other Linux desktops.**
 
-ArchFlow is designed to stay out of the way: open it with a shortcut, type what you need, and launch an app or run a small action.
+ArchFlow opens a compact GTK 4 / libadwaita palette. Search installed applications, trigger useful desktop actions, or calculate arithmetic expressions without reaching for a terminal.
 
 ## Features
 
-- Application search using installed `.desktop` entries (including localized names and categories).
-- Keyboard navigation: Up/Down, Enter, Escape.
-- Calculator expressions (safe arithmetic parser; no eval).
-- Quick actions: open a terminal, file manager, browser, and power menu commands.
-- Optional Hyprland-friendly launch command; works with other Wayland compositors and X11.
-- TOML configuration with configurable hotkey integration documented separately.
-- Low-dependency Python + GTK 4 + libadwaita UI.
-- No background daemon, network connection, telemetry, accounts, or elevated privileges.
+- Search installed `.desktop` applications, including localized names, descriptions and categories.
+- Cached desktop-entry discovery for responsive typing.
+- Keyboard navigation: Up/Down, Enter, Escape and Ctrl+Q.
+- Calculator with a restricted arithmetic parser. It never uses Python `eval`.
+- Quick actions for a terminal, file manager, browser, lock, suspend, reboot, shutdown and logout.
+- Automatic detection of common terminal and file-manager applications.
+- TOML configuration in `~/.config/archflow/config.toml`.
+- Dark, light and system color schemes.
+- Works on Wayland and X11. Hyprland users can bind a shortcut to it.
+- No daemon, network requests, telemetry, account system or root privileges.
 
-## Requirements
+## Install on Arch Linux
 
-- Python 3.11+
-- GTK 4 and PyGObject
-- libadwaita (recommended)
-- `python-pyxdg` (for .desktop parsing)
-- `python` standard library
-
-Arch packages:
+Install the system dependencies:
 
 ```bash
-sudo pacman -S --needed python gtk4 libadwaita python-gobject python-pyxdg
+sudo pacman -S --needed gtk4 libadwaita python python-gobject python-xdg xdg-utils
 ```
 
-## Run from source
+Clone the project and build the package:
 
 ```bash
 git clone https://github.com/tejastupe-coder/ArchFlow.git
 cd ArchFlow
-python -m archflow
-```
-
-For the first run, ArchFlow creates a config file at `~/.config/archflow/config.toml`.
-
-## Install (PKGBUILD)
-
-Review the PKGBUILD, then build with:
-
-```bash
 makepkg -si
 ```
 
-## Keyboard shortcuts
+Or run directly from source:
 
-| Key | Action |
-|---|---|
-| Type | Search apps or enter a calculation |
-| Up / Down | Move through results |
-| Enter | Launch selected result / calculate |
-| Escape | Clear search, then close |
-| Ctrl+Q | Quit |
+```bash
+python -m archflow
+```
 
-## Configuration
+## Hyprland shortcut
 
-See [config.example.toml](config.example.toml). The launcher reads:
-
-`~/.config/archflow/config.toml`
-
-## Hyprland example
-
-Add this to your Hyprland config:
+Add this to `~/.config/hypr/hyprland.conf`:
 
 ```ini
 bind = SUPER, SPACE, exec, archflow
 ```
 
-For other compositors, bind a shortcut to `archflow` using their settings.
+Reload Hyprland with `hyprctl reload`, then press Super + Space.
+
+For other compositors, create a keyboard shortcut that runs `archflow`.
+
+## Search examples
+
+| Input | Result |
+|---|---|
+| `firefox` | Matching installed applications |
+| `terminal` | Opens the detected terminal |
+| `files` | Opens the detected file manager |
+| `browser` | Opens the default browser |
+| `lock` | Locks the session |
+| `suspend` | Suspends the machine |
+| `reboot` | Reboots after selection |
+| `12 * (8 + 2)` | Calculates and copies `120` |
+
+The calculator supports numbers, parentheses, addition, subtraction, multiplication, division, floor division, modulo and small integer powers. It rejects names, function calls and arbitrary Python expressions.
+
+## Configuration
+
+ArchFlow creates a default config on first launch. See [config.example.toml](config.example.toml) for all supported options.
+
+Set `terminal` or `file_manager` to `auto` to detect an installed application, or provide a command explicitly. Commands are split into arguments and started without a shell.
+
+## Development
+
+Run the unit tests:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Required Python packages: `PyGObject` and `pyxdg`. GTK 4 and libadwaita system libraries are also required to launch the graphical application.
 
 ## Project status
 
-Early development. The first release focuses on a small, dependable launcher. System controls and clipboard history are intentionally not included yet; they need compositor-specific and security-conscious design.
-
-## Safety notes
-
-ArchFlow does not execute arbitrary shell text typed into the search field. Only configured quick actions are executable. Calculator input is parsed as arithmetic and never passed to Python's `eval`. Power actions are shown as explicit menu results and require selection.
+Early development (0.1.0). The initial release focuses on dependable app search and quick actions. Clipboard history, plugin support and system monitoring are not included yet.
 
 ## License
 
