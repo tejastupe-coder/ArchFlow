@@ -1,9 +1,0 @@
-[Desktop Entry]
-Name=ArchFlow
-Comment=Keyboard-first application launcher
-Exec=archflow
-Icon=system-search
-Terminal=false
-Type=Application
-Categories=Utility;System;
-StartupNotify=false
