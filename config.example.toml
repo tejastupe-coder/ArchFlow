@@ -5,12 +5,12 @@ show_categories = true
 theme = "dark" # dark | light | system
 
 [commands]
-terminal = "kitty"
-file_manager = "thunar"
+terminal = "auto" # foot, kitty, alacritty, wezterm, konsole, etc.
+file_manager = "auto" # dolphin, thunar, nautilus, nemo, pcmanfm, etc.
 browser = "xdg-open"
 
 [power]
-# These commands are displayed as explicit actions and run only after selection.
+# These are run as argument arrays, never through a shell.
 lock = "loginctl lock-session"
 logout = "loginctl terminate-user $USER"
 suspend = "systemctl suspend"
