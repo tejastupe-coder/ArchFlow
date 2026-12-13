@@ -21,6 +21,7 @@ class Result:
     kind: str
     action: Callable[[], None]
     icon_name: str = "application-x-executable"
+    search_text: str = ""
 
 
 def _desktop_dirs() -> list[Path]:
@@ -33,7 +34,13 @@ def _desktop_dirs() -> list[Path]:
 
 def _launch_desktop(path: Path) -> Callable[[], None]:
     def launch() -> None:
-        DesktopEntry(str(path)).launch()
+        # Gio parses Exec field codes and launches the desktop entry correctly.
+        from gi.repository import Gio
+        app_info = Gio.DesktopAppInfo.new_from_filename(str(path))
+        if app_info is None:
+            raise RuntimeError(f"Could not load desktop entry: {path}")
+        if not app_info.launch([], None):
+            raise RuntimeError(f"Could not launch: {path}")
     return launch
 
 
@@ -47,7 +54,7 @@ def _all_app_results() -> tuple[Result, ...]:
         for path in sorted(directory.rglob("*.desktop")):
             try:
                 entry = DesktopEntry(str(path))
-                if entry.getHidden() or entry.getNoDisplay():
+                if entry.getType() != "Application" or entry.getHidden() or entry.getNoDisplay():
                     continue
 
                 desktop_id = str(path.relative_to(directory)).replace("/", "-")
@@ -68,6 +75,7 @@ def _all_app_results() -> tuple[Result, ...]:
                     "Application",
                     _launch_desktop(path),
                     entry.getIcon() or "application-x-executable",
+                    " ".join(categories),
                 ))
             except (ParsingError, OSError, ValueError, TypeError):
                 continue
@@ -81,7 +89,7 @@ def app_results(query: str) -> list[Result]:
         return list(_all_app_results())
     return [
         result for result in _all_app_results()
-        if needle in f"{result.title} {result.subtitle}".casefold()
+        if needle in f"{result.title} {result.subtitle} {result.search_text}".casefold()
     ]
 
 
@@ -164,13 +172,18 @@ def _first_available(candidates: tuple[str, ...]) -> str | None:
     return None
 
 
+def _matches(query: str, *aliases: str) -> bool:
+    return any(alias.casefold().startswith(query) for alias in aliases)
+
+
 def _copy_text(value: str) -> None:
     if shutil.which("wl-copy"):
-        subprocess.run(["wl-copy"], input=value, text=True, check=True)
-        return
+        try:
+            subprocess.run(["wl-copy"], input=value, text=True, check=True)
+            return
+        except (OSError, subprocess.CalledProcessError):
+            pass
     # GTK's clipboard works on both Wayland and X11 when wl-copy is absent.
-    import gi
-    gi.require_version("Gdk", "4.0")
     from gi.repository import Gdk
     display = Gdk.Display.get_default()
     if display is not None:
@@ -185,7 +198,7 @@ def quick_results(query: str, config: dict) -> list[Result]:
     results: list[Result] = []
     commands = config["commands"]
 
-    if "terminal".startswith(q) or q in "open terminal":
+    if _matches(q, "terminal", "open terminal"):
         terminal = commands.get("terminal", "auto")
         if terminal == "auto":
             terminal = _first_available((
@@ -196,7 +209,7 @@ def quick_results(query: str, config: dict) -> list[Result]:
         if action:
             results.append(Result("Open terminal", terminal, "Quick action", action, "utilities-terminal"))
 
-    if "files".startswith(q) or q in "file manager open files":
+    if _matches(q, "files", "file manager", "open files"):
         manager = commands.get("file_manager", "auto")
         if manager == "auto":
             manager = _first_available(("dolphin", "thunar", "nautilus", "nemo", "pcmanfm", "xdg-open")) or ""
@@ -205,7 +218,7 @@ def quick_results(query: str, config: dict) -> list[Result]:
         if action:
             results.append(Result("Open file manager", manager, "Quick action", action, "system-file-manager"))
 
-    if "browser".startswith(q) or q in "open browser":
+    if _matches(q, "browser", "open browser"):
         action = _command_action(commands.get("browser", "xdg-open"), ("https://duckduckgo.com",))
         if action:
             results.append(Result("Open browser", "Default web browser", "Quick action", action, "web-browser"))
@@ -226,7 +239,7 @@ def quick_results(query: str, config: dict) -> list[Result]:
                 continue
             if argv and shutil.which(argv[0]):
                 results.append(Result(
-                    title, "System action · press Enter to confirm", "System",
+                    title, "System action · press Enter to run", "System",
                     lambda args=argv: subprocess.Popen(args, start_new_session=True), icon,
                 ))
     return results
