@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import ast
-import operator
+import os
+import shlex
 import shutil
+import subprocess
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
 from xdg.DesktopEntry import DesktopEntry
 from xdg.Exceptions import ParsingError
+
 
 @dataclass(frozen=True)
 class Result:
@@ -20,57 +24,65 @@ class Result:
 
 
 def _desktop_dirs() -> list[Path]:
-    home_data = Path.home() / ".local/share"
-    data_home = Path.home() / ".local/share"
-    dirs = [data_home / "applications"]
-    for raw in ("/usr/local/share", "/usr/share"):
-        dirs.append(Path(raw) / "applications")
-    xdg_data_dirs = __import__("os").environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share")
-    dirs.extend(Path(p) / "applications" for p in xdg_data_dirs.split(":") if p)
-    # Preserve order while removing duplicates.
-    return list(dict.fromkeys(p for p in dirs if p.is_dir()))
+    data_home = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+    data_dirs = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share")
+    candidates = [data_home / "applications"]
+    candidates.extend(Path(p) / "applications" for p in data_dirs.split(":") if p)
+    return list(dict.fromkeys(path for path in candidates if path.is_dir()))
 
 
 def _launch_desktop(path: Path) -> Callable[[], None]:
     def launch() -> None:
-        entry = DesktopEntry(str(path))
-        entry.launch()
+        DesktopEntry(str(path)).launch()
     return launch
 
 
-def app_results(query: str) -> list[Result]:
+@lru_cache(maxsize=1)
+def _all_app_results() -> tuple[Result, ...]:
     found: list[Result] = []
-    needle = query.casefold().strip()
-    seen: set[str] = set()
+    seen_ids: set[str] = set()
+
+    # XDG data directories are ordered by precedence: user entries come first.
     for directory in _desktop_dirs():
-        for path in directory.rglob("*.desktop"):
+        for path in sorted(directory.rglob("*.desktop")):
             try:
                 entry = DesktopEntry(str(path))
                 if entry.getHidden() or entry.getNoDisplay():
                     continue
-                name = entry.getName() or path.stem
-                key = (entry.getFileName() or str(path))
-                if key in seen:
+
+                desktop_id = str(path.relative_to(directory)).replace("/", "-")
+                if desktop_id in seen_ids:
                     continue
-                seen.add(key)
+                seen_ids.add(desktop_id)
+
+                try_exec = entry.getTryExec()
+                if try_exec and not shutil.which(try_exec):
+                    continue
+
+                name = entry.getName() or path.stem
                 comment = entry.getComment() or entry.getGenericName() or "Application"
                 categories = entry.getCategories() or []
-                haystack = " ".join([name, comment, " ".join(categories)]).casefold()
-                if needle and needle not in haystack:
-                    continue
-                found.append(Result(name, comment, "Application", _launch_desktop(path),
-                                    entry.getIcon() or "application-x-executable"))
-            except (ParsingError, OSError, ValueError):
+                found.append(Result(
+                    name,
+                    comment,
+                    "Application",
+                    _launch_desktop(path),
+                    entry.getIcon() or "application-x-executable",
+                ))
+            except (ParsingError, OSError, ValueError, TypeError):
                 continue
-    return found
+
+    return tuple(sorted(found, key=lambda item: item.title.casefold()))
 
 
-_ALLOWED_BINARIES = {
-    "add": operator.add, "sub": operator.sub, "mul": operator.mul,
-    "div": operator.truediv, "floordiv": operator.floordiv,
-    "mod": operator.mod, "pow": operator.pow,
-    "pos": operator.pos, "neg": operator.neg,
-}
+def app_results(query: str) -> list[Result]:
+    needle = query.casefold().strip()
+    if not needle:
+        return list(_all_app_results())
+    return [
+        result for result in _all_app_results()
+        if needle in f"{result.title} {result.subtitle}".casefold()
+    ]
 
 
 def calculate(expression: str) -> str | None:
@@ -78,79 +90,160 @@ def calculate(expression: str) -> str | None:
     if not expression or len(expression) > 80:
         return None
     try:
-        node = ast.parse(expression, mode="eval").body
-        value = _eval_node(node)
-        if isinstance(value, float) and (not value == value or abs(value) == float("inf")):
+        value = _eval_node(ast.parse(expression, mode="eval").body)
+        if isinstance(value, float) and (value != value or abs(value) == float("inf")):
             return None
         if isinstance(value, (int, float)) and abs(value) > 10**15:
             return None
-        return str(value)
+        if isinstance(value, float) and value.is_integer():
+            return str(int(value))
+        return format(value, ".12g") if isinstance(value, float) else str(value)
     except (SyntaxError, ValueError, TypeError, ZeroDivisionError, OverflowError, RecursionError):
         return None
 
 
 def _eval_node(node):
-    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            raise ValueError("number expected")
+        if abs(node.value) > 10**8:
+            raise ValueError("number too large")
         return node.value
+
+    if isinstance(node, ast.UnaryOp):
+        value = _eval_node(node.operand)
+        if isinstance(node.op, ast.UAdd):
+            return value
+        if isinstance(node.op, ast.USub):
+            return -value
+        raise ValueError("operator not allowed")
+
     if isinstance(node, ast.BinOp):
         left, right = _eval_node(node.left), _eval_node(node.right)
-        if abs(right) > 10**8 or abs(left) > 10**8:
-            raise ValueError("operand too large")
-        if isinstance(node.op, ast.Add): return left + right
-        if isinstance(node.op, ast.Sub): return left - right
-        if isinstance(node.op, ast.Mult): return left * right
-        if isinstance(node.op, ast.Div): return left / right
-        if isinstance(node.op, ast.FloorDiv): return left // right
-        if isinstance(node.op, ast.Mod): return left % right
-        if isinstance(node.op, ast.Pow) and abs(right) <= 8: return left ** right
-        raise ValueError("operator not allowed")
-    if isinstance(node, ast.UnaryOp):
-        if isinstance(node.op, ast.UAdd): return +_eval_node(node.operand)
-        if isinstance(node.op, ast.USub): return -_eval_node(node.operand)
+        if isinstance(node.op, ast.Add):
+            result = left + right
+        elif isinstance(node.op, ast.Sub):
+            result = left - right
+        elif isinstance(node.op, ast.Mult):
+            result = left * right
+        elif isinstance(node.op, ast.Div):
+            result = left / right
+        elif isinstance(node.op, ast.FloorDiv):
+            result = left // right
+        elif isinstance(node.op, ast.Mod):
+            result = left % right
+        elif isinstance(node.op, ast.Pow) and abs(right) <= 8:
+            result = left ** right
+        else:
+            raise ValueError("operator not allowed")
+        if isinstance(result, (int, float)) and abs(result) > 10**15:
+            raise ValueError("result too large")
+        return result
+
     raise ValueError("expression not allowed")
+
+
+def _command_action(command: str, extra_args: tuple[str, ...] = ()) -> Callable[[], None] | None:
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return None
+    if not argv or not shutil.which(argv[0]):
+        return None
+
+    def run() -> None:
+        subprocess.Popen([*argv, *extra_args], start_new_session=True)
+
+    return run
+
+
+def _first_available(candidates: tuple[str, ...]) -> str | None:
+    for candidate in candidates:
+        if shutil.which(candidate):
+            return candidate
+    return None
+
+
+def _copy_text(value: str) -> None:
+    if shutil.which("wl-copy"):
+        subprocess.run(["wl-copy"], input=value, text=True, check=True)
+        return
+    # GTK's clipboard works on both Wayland and X11 when wl-copy is absent.
+    import gi
+    gi.require_version("Gdk", "4.0")
+    from gi.repository import Gdk
+    display = Gdk.Display.get_default()
+    if display is not None:
+        display.get_clipboard().set(value)
 
 
 def quick_results(query: str, config: dict) -> list[Result]:
     q = query.strip().casefold()
     if not q:
         return []
+
     results: list[Result] = []
-    shortcuts = {
-        "terminal": ("Open terminal", config["commands"]["terminal"]),
-        "files": ("Open file manager", config["commands"]["file_manager"]),
-        "browser": ("Open browser", config["commands"]["browser"]),
-    }
-    for key, (title, command) in shortcuts.items():
-        if key.startswith(q) or q in title.casefold():
-            executable = command.split()[0] if command else ""
-            if executable and shutil.which(executable):
-                results.append(Result(title, command, "Quick action",
-                                      lambda c=command: __import__("subprocess").Popen(c.split()),
-                                      "utilities-terminal" if key == "terminal" else "system-file-manager"))
-    for key, title in [("lock", "Lock screen"), ("suspend", "Suspend"), ("reboot", "Reboot"), ("shutdown", "Shut down"), ("logout", "Log out")]:
+    commands = config["commands"]
+
+    if "terminal".startswith(q) or q in "open terminal":
+        terminal = commands.get("terminal", "auto")
+        if terminal == "auto":
+            terminal = _first_available((
+                "foot", "kitty", "alacritty", "wezterm", "konsole",
+                "gnome-terminal", "xfce4-terminal", "xterm",
+            )) or ""
+        action = _command_action(terminal)
+        if action:
+            results.append(Result("Open terminal", terminal, "Quick action", action, "utilities-terminal"))
+
+    if "files".startswith(q) or q in "file manager open files":
+        manager = commands.get("file_manager", "auto")
+        if manager == "auto":
+            manager = _first_available(("dolphin", "thunar", "nautilus", "nemo", "pcmanfm", "xdg-open")) or ""
+        extra = (str(Path.home()),) if manager == "xdg-open" else ()
+        action = _command_action(manager, extra)
+        if action:
+            results.append(Result("Open file manager", manager, "Quick action", action, "system-file-manager"))
+
+    if "browser".startswith(q) or q in "open browser":
+        action = _command_action(commands.get("browser", "xdg-open"), ("https://duckduckgo.com",))
+        if action:
+            results.append(Result("Open browser", "Default web browser", "Quick action", action, "web-browser"))
+
+    power_actions = (
+        ("lock", "Lock screen", "system-lock-screen"),
+        ("suspend", "Suspend", "system-suspend"),
+        ("reboot", "Reboot", "system-reboot"),
+        ("shutdown", "Shut down", "system-shutdown"),
+        ("logout", "Log out", "system-log-out"),
+    )
+    for key, title, icon in power_actions:
         if key.startswith(q):
             command = config["power"].get(key, "")
-            if command:
-                import os, subprocess
-                expanded = command.replace("$USER", os.environ.get("USER", ""))
-                results.append(Result(title, "System action · confirm by selecting", "System",
-                                      lambda c=expanded: subprocess.Popen(c.split()),
-                                      "system-shutdown"))
+            try:
+                argv = shlex.split(command.replace("$USER", os.environ.get("USER", "")))
+            except ValueError:
+                continue
+            if argv and shutil.which(argv[0]):
+                results.append(Result(
+                    title, "System action · press Enter to confirm", "System",
+                    lambda args=argv: subprocess.Popen(args, start_new_session=True), icon,
+                ))
     return results
 
 
 def search(query: str, config: dict) -> list[Result]:
     query = query.strip()
-    if not query:
-        return []
     results = quick_results(query, config)
-    if not results:
-        results = app_results(query)
-    if not results:
+    results.extend(app_results(query))
+    if not results and query:
         value = calculate(query)
         if value is not None:
-            results = [Result(value, "Calculator result · press Enter to copy", "Calculator",
-                              lambda v=value: __import__("subprocess").run(["wl-copy"], input=v, text=True)
-                              if shutil.which("wl-copy") else None,
-                              "accessories-calculator")]
+            results.append(Result(
+                value,
+                "Calculator result · press Enter to copy",
+                "Calculator",
+                lambda v=value: _copy_text(v),
+                "accessories-calculator",
+            ))
     return results[:config["general"]["max_results"]]
