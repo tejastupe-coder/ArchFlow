@@ -5,7 +5,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from gi.repository import Adw, Gdk, Gio, Gtk
 
 from .config import load_config
 from .search import search
@@ -21,39 +21,39 @@ class ArchFlowWindow(Adw.ApplicationWindow):
         self.add_css_class("archflow-window")
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        root.set_margin_top(18)
-        root.set_margin_bottom(18)
-        root.set_margin_start(18)
-        root.set_margin_end(18)
+        root.set_margin_top(20)
+        root.set_margin_bottom(16)
+        root.set_margin_start(20)
+        root.set_margin_end(20)
         self.set_content(root)
 
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        heading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         title = Gtk.Label(label="ArchFlow")
         title.add_css_class("title-2")
         title.set_xalign(0)
         subtitle = Gtk.Label(label="Find apps. Do things.")
         subtitle.add_css_class("dim-label")
         subtitle.set_xalign(0)
-        heading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         heading.append(title)
         heading.append(subtitle)
-        header.append(heading)
-        root.append(header)
+        root.append(heading)
 
         self.entry = Gtk.SearchEntry()
-        self.entry.set_placeholder_text("Search applications or type a calculation…")
+        self.entry.set_placeholder_text("Search apps, quick actions or calculate…")
         self.entry.add_css_class("archflow-search")
         root.append(self.entry)
 
         self.listbox = Gtk.ListBox()
         self.listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.listbox.set_activate_on_single_click(True)
         self.listbox.add_css_class("boxed-list")
+        self.listbox.connect("row-activated", self.activate_row)
         scroller = Gtk.ScrolledWindow()
         scroller.set_vexpand(True)
         scroller.set_child(self.listbox)
         root.append(scroller)
 
-        footer = Gtk.Label(label="↑ ↓ navigate   ·   Enter launch   ·   Esc close")
+        footer = Gtk.Label(label="↑ ↓ navigate   ·   Enter launch   ·   Esc close   ·   Ctrl+Q quit")
         footer.add_css_class("dim-label")
         footer.set_xalign(0)
         root.append(footer)
@@ -61,7 +61,6 @@ class ArchFlowWindow(Adw.ApplicationWindow):
         self.results = []
         self.entry.connect("search-changed", self.on_search_changed)
         self.entry.connect("activate", self.on_activate)
-        self.connect("close-request", lambda *_: False)
 
         key = Gtk.EventControllerKey()
         key.connect("key-pressed", self.on_key_pressed)
@@ -70,20 +69,24 @@ class ArchFlowWindow(Adw.ApplicationWindow):
         self.populate("")
 
     def apply_theme(self):
+        manager = Adw.StyleManager.get_default()
         theme = self.config["general"]["theme"]
         if theme == "dark":
-            Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+            manager.set_color_scheme(Adw.ColorScheme.FORCE_DARK)
         elif theme == "light":
-            Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
+            manager.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
         else:
-            Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.DEFAULT)
+            manager.set_color_scheme(Adw.ColorScheme.DEFAULT)
 
-    def on_key_pressed(self, _controller, keyval, _keycode, _state):
+    def on_key_pressed(self, _controller, keyval, _keycode, state):
         if keyval == Gdk.KEY_Escape:
             if self.entry.get_text():
                 self.entry.set_text("")
             else:
                 self.close()
+            return True
+        if keyval == Gdk.KEY_q and state & Gdk.ModifierType.CONTROL_MASK:
+            self.close()
             return True
         if keyval == Gdk.KEY_Down:
             self.move_selection(1)
@@ -110,12 +113,16 @@ class ArchFlowWindow(Adw.ApplicationWindow):
             nxt = child.get_next_sibling()
             self.listbox.remove(child)
             child = nxt
+
         self.results = search(query, self.config)
         for result in self.results:
             row = Gtk.ListBoxRow()
             box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            box.set_margin_top(9); box.set_margin_bottom(9)
-            box.set_margin_start(10); box.set_margin_end(10)
+            box.set_margin_top(9)
+            box.set_margin_bottom(9)
+            box.set_margin_start(10)
+            box.set_margin_end(10)
+
             image = Gtk.Image.new_from_icon_name(result.icon_name)
             image.set_pixel_size(24)
             text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -126,15 +133,17 @@ class ArchFlowWindow(Adw.ApplicationWindow):
             detail.set_xalign(0)
             detail.add_css_class("dim-label")
             detail.set_ellipsize(3)
-            text_box.append(name); text_box.append(detail)
-            box.append(image); box.append(text_box)
+            text_box.append(name)
+            text_box.append(detail)
+            box.append(image)
+            box.append(text_box)
             row.set_child(box)
-            row.connect("activate", self.activate_row)
             self.listbox.append(row)
+
         if self.results:
             self.listbox.select_row(self.listbox.get_row_at_index(0))
 
-    def activate_row(self, row):
+    def activate_row(self, _listbox, row):
         index = row.get_index()
         if 0 <= index < len(self.results):
             try:
@@ -145,22 +154,28 @@ class ArchFlowWindow(Adw.ApplicationWindow):
 
     def on_activate(self, *_):
         row = self.listbox.get_selected_row()
-        if row:
-            self.activate_row(row)
+        if row is not None:
+            self.activate_row(self.listbox, row)
         elif self.results:
-            self.results[0].action()
+            try:
+                self.results[0].action()
+            except Exception as exc:
+                print(f"ArchFlow: action failed: {exc}", file=sys.stderr)
             self.close()
 
 
 class ArchFlowApplication(Adw.Application):
     def __init__(self):
-        super().__init__(application_id="io.github.tejastupe_coder.ArchFlow",
-                         flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        super().__init__(
+            application_id="io.github.tejastupe_coder.ArchFlow",
+            flags=Gio.ApplicationFlags.DEFAULT_FLAGS,
+        )
         self.connect("activate", self.on_activate)
 
     def on_activate(self, app):
         window = ArchFlowWindow(app)
         window.present()
+        window.entry.grab_focus()
 
 
 def main():
