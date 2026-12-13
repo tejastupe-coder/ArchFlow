@@ -2,14 +2,13 @@ from __future__ import annotations
 
 import os
 import tomllib
-from dataclasses import dataclass
 from pathlib import Path
 
 DEFAULTS = {
     "general": {"max_results": 8, "show_categories": True, "theme": "dark"},
     "commands": {
-        "terminal": "kitty",
-        "file_manager": "thunar",
+        "terminal": "auto",
+        "file_manager": "auto",
         "browser": "xdg-open",
     },
     "power": {
@@ -42,7 +41,13 @@ def load_config() -> dict:
     for section, values in loaded.items():
         if section in merged and isinstance(values, dict):
             merged[section].update(values)
-    merged["general"]["max_results"] = max(1, min(30, int(merged["general"].get("max_results", 8))))
+    try:
+        merged["general"]["max_results"] = max(
+            1, min(30, int(merged["general"].get("max_results", 8)))
+        )
+    except (TypeError, ValueError):
+        merged["general"]["max_results"] = 8
+
     if merged["general"].get("theme") not in {"dark", "light", "system"}:
         merged["general"]["theme"] = "dark"
     return merged
@@ -55,8 +60,8 @@ show_categories = true
 theme = "dark"
 
 [commands]
-terminal = "kitty"
-file_manager = "thunar"
+terminal = "auto"
+file_manager = "auto"
 browser = "xdg-open"
 
 [power]
